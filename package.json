@@ -1,6 +1,6 @@
 {
   "name": "@manbaout-08/dsh-purge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Permanently delete DeepSeek Harness sessions and workspaces - real disk deletion instead of unregistering, with a session-menu entry and /purge command.",
   "type": "module",
   "main": "index.js",
@@ -39,7 +39,6 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "docs/*.png",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

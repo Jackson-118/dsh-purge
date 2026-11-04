@@ -8,10 +8,6 @@ DSH 内置的删除是「取消注册」，不是真删：删掉工作区后会�
 
 这个插件补上真删能力。
 
-![会话菜单](docs/screenshot-menu.png)
-
-![删除确认](docs/screenshot-dialog.png)
-
 ## 入口
 
 **会话行「⋯」菜单**（排在「复制 Session ID」下面，带分隔线）：
