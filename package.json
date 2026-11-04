@@ -1,0 +1,66 @@
+{
+  "name": "dsh-purge",
+  "version": "1.0.0",
+  "description": "Permanently delete DeepSeek Harness sessions and workspaces â€?real disk deletion instead of unregistering, with a session-menu entry and /purge command.",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT",
+  "author": {
+    "name": "CTTWang"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Manbaout-08/dsh-purge.git"
+  },
+  "homepage": "https://github.com/Manbaout-08/dsh-purge#readme",
+  "bugs": {
+    "url": "https://github.com/Manbaout-08/dsh-purge/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "delete",
+    "purge",
+    "session",
+    "workspace",
+    "cleanup"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/*.png",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20.18"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    },
+    "compatibility": {
+      "dsh": ">=0.2.0-rc.2 <0.3.0",
+      "profiles": [
+        "web",
+        "desktop"
+      ],
+      "node": ">=20.18"
+    }
+  }
+}

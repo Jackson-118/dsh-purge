@@ -1,0 +1,5 @@
+- insert:
+    - id: dsh-purge
+      name: dsh-purge
+      config:
+        enabled: true

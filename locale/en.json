@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "True Delete (sessions & workspaces)",
+    "description": "Adds \"Delete session permanently\" and \"Delete its workspace permanently\" to the session row menu. Unlike the built-in delete, it removes the session log files from disk and drops the workspace through the Host registry, so the sidebar updates immediately and sessions never fall back into Ungrouped. Also ships a /purge command for id-based cleanup."
+  }
+}
