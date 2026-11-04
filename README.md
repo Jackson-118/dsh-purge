@@ -2,7 +2,7 @@
 
 > 真正把 DSH 的会话和工作区从磁盘上删掉，而不是只取消注册。
 >
-> `npm i dsh-purge` · MIT · 支持 DSH 0.2.x（web / desktop）
+> `npm i @manbaout-08/dsh-purge` · MIT · 支持 DSH 0.2.x（web / desktop）
 
 DSH 内置的删除是「取消注册」，不是真删：删掉工作区后会话会掉进「未分组」，会话本身则**根本没有删除入口**（核心设计：会话只能归档）。
 

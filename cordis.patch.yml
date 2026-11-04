@@ -1,5 +1,5 @@
 - insert:
     - id: dsh-purge
-      name: dsh-purge
+      name: '@manbaout-08/dsh-purge'
       config:
         enabled: true

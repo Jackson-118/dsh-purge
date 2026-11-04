@@ -1,7 +1,7 @@
 {
-  "name": "dsh-purge",
+  "name": "@manbaout-08/dsh-purge",
   "version": "1.0.0",
-  "description": "Permanently delete DeepSeek Harness sessions and workspaces â€?real disk deletion instead of unregistering, with a session-menu entry and /purge command.",
+  "description": "Permanently delete DeepSeek Harness sessions and workspaces - real disk deletion instead of unregistering, with a session-menu entry and /purge command.",
   "type": "module",
   "main": "index.js",
   "license": "MIT",
