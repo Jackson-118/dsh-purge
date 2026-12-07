@@ -12,6 +12,7 @@ function dshHome() {
 }
 const registryFile = () => path.join(dshHome(), 'storages', 'workspace.json')
 const sessionsRoot = () => path.join(dshHome(), 'sessions')
+const projCacheDir = () => path.join(dshHome(), 'storages', 'session_projcache', 'sessions')
 
 export async function loadRegistryFile() {
   return JSON.parse(await fs.readFile(registryFile(), 'utf8'))
@@ -46,10 +47,15 @@ export async function sessionDirs(sessionId) {
   return found
 }
 
-/** Remove a session's log directory. Returns how many were removed. */
+/** Remove a session's log directory plus its projection cache entry. */
 export async function removeSessionFiles(sessionId) {
   const dirs = await sessionDirs(sessionId)
   for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true })
+  try {
+    await fs.rm(path.join(projCacheDir(), `${sessionId}.json`), { force: true })
+  } catch {
+    /* projection cache is optional */
+  }
   return dirs.length
 }
 
@@ -74,16 +80,36 @@ function dropId(list, id) {
   return Array.isArray(list) ? list.filter((item) => item !== id) : []
 }
 
+function errorName(error) {
+  return `${error?.name ?? ''} ${error?.code ?? ''} ${error?.message ?? ''}`
+}
+
+function isActiveError(error) {
+  return /ActiveSession/i.test(errorName(error))
+}
+
+function isUnknownError(error) {
+  return /UnknownSession|not found|ENOENT/i.test(errorName(error))
+}
+
 /* ── operations ──────────────────────────────────────────────────────── */
 
 export async function purgeSession(sessionId, ctx) {
   const registry = liveRegistry(ctx)
 
   if (registry !== undefined) {
-    // Archive FIRST and without `stopActivity`: if the session still has running
-    // work the registry refuses, and nothing has been deleted yet. Passing
-    // stopActivity would silently kill that work, which is not ours to decide.
-    await registry.archiveSession(sessionId)
+    // Archive FIRST. Idle sessions archive cleanly and the sidebar hides them
+    // instantly. A session that is still running rejects: since the user just
+    // confirmed a destructive delete, the second attempt stops the work.
+    try {
+      await registry.archiveSession(sessionId)
+    } catch (error) {
+      if (isActiveError(error)) {
+        await registry.archiveSession(sessionId, { stopActivity: true })
+      } else if (!isUnknownError(error)) {
+        throw error
+      }
+    }
     try {
       await registry.detachSession(sessionId)
     } catch {
@@ -154,6 +180,220 @@ function usage() {
   ].join('\n')
 }
 
+/* ── HTTP bridge (used by the sidebar menu in the desktop / mobile client) ── */
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = ''
+    req.on('data', (chunk) => { raw += chunk })
+    req.on('end', () => {
+      try {
+        resolve(raw === '' ? {} : JSON.parse(raw))
+      } catch (error) {
+        reject(error)
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  })
+  res.end(body)
+}
+
+async function handlePurgeRequest(kind, req, res, ctx) {
+  try {
+    const body = await readBody(req)
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    if (id === '') return sendJson(res, 400, { ok: false, text: '缺少要删除的目标 id' })
+
+    if (kind === 'session') {
+      const result = await purgeSession(id, ctx)
+      const title = typeof body.title === 'string' && body.title.trim() !== '' ? body.title.trim() : id
+      return sendJson(res, 200, {
+        ok: true,
+        text: `已从上到下删除「${title}」：注册记录已移除，磁盘上 ${result.dirs} 个日志目录已清空`,
+        detail: result,
+      })
+    }
+
+    const data = await loadRegistryFile()
+    let workspaceId = id
+    if (body.by === 'session') {
+      const owner = await workspaceOfSession(id)
+      if (owner === undefined) {
+        return sendJson(res, 200, { ok: false, text: '这个会话已经不在任何工作区里（在「未分组」下），没有可删的工作区。要清空「未分组」，请用菜单里的「清空未分组」；要删单个会话，请用「彻底删除会话」。' })
+      }
+      workspaceId = owner.id
+    }
+
+    const result = await purgeWorkspace(workspaceId, ctx)
+    if (result.missing) return sendJson(res, 200, { ok: false, text: '这个工作区已经不存在了' })
+    const title = result.title ?? workspaceId
+    return sendJson(res, 200, {
+      ok: true,
+      text: `已删除工作区「${title}」，连带 ${result.sessions} 个会话、${result.dirs} 个日志目录`,
+      detail: result,
+    })
+  } catch (error) {
+    return sendJson(res, 200, { ok: false, text: `删除失败：${error?.message ?? String(error)}` })
+  }
+}
+
+/**
+ * Sessions that exist on disk but belong to no workspace — exactly the ones DSH
+ * lists under 「未分组」. `sessions.list()` is used when available because it
+ * mirrors what the sidebar shows; otherwise the on-disk directories decide.
+ */
+export async function listUngroupedSessions(ctx) {
+  const data = await loadRegistryFile()
+  const grouped = new Set()
+  for (const workspace of Object.values(data.tables?.workspaces ?? {})) {
+    for (const id of workspace?.sessionIds ?? []) grouped.add(id)
+  }
+
+  const live = []
+  if (ctx !== undefined) {
+    try {
+      const sessions = ctx.get('sessions')
+      if (sessions !== undefined && typeof sessions.list === 'function') {
+        for (const session of sessions.list()) {
+          const id = session?.id ?? session?.sessionId ?? session?.meta?.id
+          if (typeof id === 'string' && id !== '') live.push(id)
+        }
+      }
+    } catch {
+      /* service absent: fall back to disk */
+    }
+  }
+
+  if (live.length > 0) return live.filter((id) => !grouped.has(id))
+
+  const root = sessionsRoot()
+  let buckets
+  try {
+    buckets = await fs.readdir(root, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const onDisk = []
+  for (const bucket of buckets) {
+    if (!bucket.isDirectory()) continue
+    let entries
+    try {
+      entries = await fs.readdir(path.join(root, bucket.name), { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory() && !grouped.has(entry.name)) onDisk.push(entry.name)
+    }
+  }
+  return onDisk
+}
+
+export async function purgeUngrouped(ctx) {
+  const ids = await listUngroupedSessions(ctx)
+  let dirs = 0
+  let failed = 0
+  for (const id of ids) {
+    try {
+      dirs += (await purgeSession(id, ctx)).dirs
+    } catch {
+      failed += 1
+    }
+  }
+  return { kind: 'ungrouped', sessions: ids.length, dirs, failed }
+}
+
+async function handleProbe(req, res, ctx) {
+  try {
+    const body = await readBody(req)
+    const id = typeof body.id === 'string' ? body.id.trim() : ''
+    if (id === '') return sendJson(res, 400, { ok: false, text: '缺少会话 id' })
+
+    const owner = await workspaceOfSession(id)
+    if (owner !== undefined) {
+      return sendJson(res, 200, {
+        ok: true,
+        kind: 'workspace',
+        id: owner.id,
+        title: owner.workspace?.title ?? '',
+        count: (owner.workspace?.sessionIds ?? []).length,
+      })
+    }
+
+    const ids = await listUngroupedSessions(ctx)
+    return sendJson(res, 200, { ok: true, kind: 'ungrouped', count: ids.length })
+  } catch (error) {
+    return sendJson(res, 200, { ok: false, text: `探测失败：${error?.message ?? String(error)}` })
+  }
+}
+
+async function handleUngrouped(req, res, ctx) {
+  try {
+    const result = await purgeUngrouped(ctx)
+    if (result.sessions === 0) return sendJson(res, 200, { ok: false, text: '「未分组」下已经没有会话了' })
+    return sendJson(res, 200, {
+      ok: true,
+      text: `已清空「未分组」：${result.sessions} 个会话、磁盘上 ${result.dirs} 个日志目录已删除`
+        + (result.failed > 0 ? `（${result.failed} 个删不掉，可能被占用或正在运行）` : ''),
+      detail: result,
+    })
+  } catch (error) {
+    return sendJson(res, 200, { ok: false, text: `删除失败：${error?.message ?? String(error)}` })
+  }
+}
+
+const ROUTES = [
+  { kind: 'session', path: '/dsh-purge/session' },
+  { kind: 'workspace', path: '/dsh-purge/workspace' },
+  { kind: 'probe', path: '/dsh-purge/workspace-probe' },
+  { kind: 'ungrouped', path: '/dsh-purge/ungrouped' },
+]
+
+function registerRoutes(scope, web, root) {
+  for (const route of ROUTES) {
+    scope.effect(() => web.register({
+      kind: 'exact',
+      path: route.path,
+      handler: async (req, res) => {
+        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, text: '只接受 POST' })
+        if (route.kind === 'probe') return handleProbe(req, res, root)
+        if (route.kind === 'ungrouped') return handleUngrouped(req, res, root)
+        await handlePurgeRequest(route.kind, req, res, root)
+      },
+    }), `dsh-purge: route ${route.path}`)
+  }
+}
+
+function mountRoutes(ctx) {
+  // Canonical pattern in this composition: wait for the service, then register
+  // inside the injected scope so the disposer is owned by that scope.
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], (webCtx) => {
+      registerRoutes(webCtx, webCtx.webServer, ctx)
+    })
+    return true
+  }
+
+  let web
+  try {
+    web = ctx.get('webServer')
+  } catch {
+    web = undefined
+  }
+  if (web === undefined || typeof web.register !== 'function') return false
+  registerRoutes(ctx, web, ctx)
+  return true
+}
+
 /* ── plugin ──────────────────────────────────────────────────────────── */
 
 export function apply(ctx, config = {}) {
@@ -195,4 +435,11 @@ export function apply(ctx, config = {}) {
       }
     },
   }), 'dsh-purge: /purge command')
+
+  // The HTTP bridge may appear slightly after activation; retry once before
+  // giving up (the sidebar menu then falls back to the /purge command).
+  if (mountRoutes(ctx) === false) {
+    const timer = setTimeout(() => { try { mountRoutes(ctx) } catch { /* ignore */ } }, 1000)
+    if (typeof timer?.unref === 'function') timer.unref()
+  }
 }
