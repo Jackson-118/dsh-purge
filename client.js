@@ -462,6 +462,22 @@ window.__ModuleLoader__.load({
 
     let executeCommand = null
 
+    /* The client Workspace service deletes a registration *and* drops it from
+       the sidebar projection in the same frame (`remove(id, true)`), while the
+       host's own `remove` follow frame can land a beat later. Deleting through
+       it is what makes one click enough: the row is gone before the dialog has
+       finished morphing into its result state. */
+    let workspacesService = null
+
+    function pickWorkspaceService(ctx) {
+      try {
+        const service = ctx.get('workspaces')
+        return service !== undefined && typeof service.delete === 'function' ? service : null
+      } catch {
+        return null
+      }
+    }
+
     function normalizeCommand(res, line) {
       if (!res || res.ok !== true) {
         const code = res && res.error ? res.error.code : 'no-response'
@@ -487,6 +503,34 @@ window.__ModuleLoader__.load({
       const line = kind === 'session' ? '/purge session ' + sessionId : '/purge workspace-of ' + sessionId
       if (executeCommand === null) throw new Error('宿主桥接未就绪，请重启 DSH 后重试')
       return normalizeCommand(await executeCommand(sessionId, line), line)
+    }
+
+    /**
+     * Whole-workspace delete in two beats: the host clears the session files
+     * first and tells us which workspace it belongs to, then the client
+     * service drops the registration so the sidebar row leaves immediately.
+     * If that service is missing (older client build) the one-shot host route
+     * still does the whole job.
+     */
+    async function performWorkspaceGroup(sessionId, title) {
+      if (workspacesService !== null) {
+        let pre = null
+        try {
+          pre = await post('dsh-purge/workspace', { id: sessionId, title, by: 'session', filesOnly: true })
+        } catch {
+          pre = null
+        }
+        if (pre !== null && pre.ok === false) return pre
+        if (pre !== null && typeof pre.workspaceId === 'string' && pre.workspaceId !== '') {
+          try {
+            await workspacesService.delete(pre.workspaceId)
+            return { ok: true, text: String(pre.text ?? '') }
+          } catch {
+            /* the registration is still there; finish it the one-shot way */
+          }
+        }
+      }
+      return await perform('workspace', sessionId, title, 'group')
     }
 
     /* ── the two menu rows (same as 1.0.2) ───────────────────────────── */
@@ -532,7 +576,7 @@ window.__ModuleLoader__.load({
             confirmText: '删除整个工作区',
             busyTitle: '正在删除…',
             busyMessage: '正在清除工作区及其全部会话…',
-            run: () => perform('workspace', sessionId, title, 'group'),
+            run: () => performWorkspaceGroup(sessionId, title),
           })
         })
     }
@@ -606,6 +650,7 @@ window.__ModuleLoader__.load({
         executeCommand = function (sessionId, line) {
           return ctx.remote.commands.execute(sessionId, line, [])
         }
+        workspacesService = pickWorkspaceService(ctx)
 
         function register(id, order, Component) {
           ctx.slots.inject('sidebar.workspaces.session.menu.item', function () {
