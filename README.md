@@ -39,14 +39,22 @@ DSH 内置的删除是「取消注册」，不是真删：删掉工作区后会�
 
 1. `cordis.patch.yml` 里把 `enabled: true` 改成 `false`
 2. 插件管理器里禁用 `dsh-purge`
-3. 删掉 `node_modules/dsh-purge` 与 patch 里的对应段落
+3. 删掉 `node_modules/@manbaout-08/dsh-purge` 与 patch 里的对应段落
 
 ## 安装位置
 
 ```
-源码     <workspace>\purge-plugin\
-已安装   %USERPROFILE%\.dsh\profiles\desktop\node_modules\dsh-purge\
-配置     %USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml
+npm 安装  %USERPROFILE%\.dsh\profiles\desktop\node_modules\@manbaout-08\dsh-purge\
+源码      <workspace>\purge-plugin\
+配置      %USERPROFILE%\.dsh\profiles\desktop\cordis.patch.yml
+```
+
+`cordis.patch.yml` 里的行必须用完整包名，不能用短名：
+
+```yaml
+- insert:
+    - id: dsh-purge
+      name: '@manbaout-08/dsh-purge'
 ```
 
 改源码后复制到已安装目录，**重启 DSH** 生效（客户端模块不热替换）。
@@ -60,6 +68,20 @@ cordis.patch.yml   插件注册行
 locale/{zh,en}.json 插件管理器里显示的名称与简介
 icon.svg           图标
 test.mjs           删除引擎单元测试（node test.mjs）
+```
+
+## 排错
+
+浏览器半边不生效（菜单项不出现，或手机端停在启动页报 `Failed to load plugins`）时，先看 Console 里有没有：
+
+```
+loaded without registering "@manbaout-08/dsh-purge" via __ModuleLoader__.load
+```
+
+这句说明 `client.js` 注册的 id 与包名不一致——loader 只按包名查 factory，短名永远匹配不上。当前版本在 `prepublishOnly` 里跑 `scripts/verify-bundle.mjs` 做校验，发布前会直接拦掉。手动检查：
+
+```
+npm run verify
 ```
 
 ## 已知限制
