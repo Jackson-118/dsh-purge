@@ -143,7 +143,7 @@ export async function workspaceOfSession(sessionId) {
   return undefined
 }
 
-export async function purgeWorkspace(workspaceId, ctx) {
+export async function purgeWorkspace(workspaceId, ctx, options = {}) {
   const data = await loadRegistryFile()
   const record = data.tables?.workspaces?.[workspaceId]
   if (record === undefined) return { kind: 'workspace', workspaceId, missing: true, sessions: 0, dirs: 0 }
@@ -152,22 +152,46 @@ export async function purgeWorkspace(workspaceId, ctx) {
   let dirs = 0
   for (const id of sessionIds) dirs += await removeSessionFiles(id)
 
-  const registry = liveRegistry(ctx)
-  if (registry !== undefined) {
-    await registry.delete(workspaceId)
-    return { kind: 'workspace', workspaceId, title: record.title, sessions: sessionIds.length, dirs, via: 'registry', live: true }
+  // Files-only pass: the client removes the registration itself right after
+  // this returns, so its projection drops the row in the same frame.
+  if (options.filesOnly === true) {
+    return {
+      kind: 'workspace', workspaceId, title: record.title, sessions: sessionIds.length,
+      dirs, via: 'files', live: false, registry: false,
+    }
   }
 
-  const tables = data.tables ?? {}
+  const registry = liveRegistry(ctx)
+  let via = 'file'
+  if (registry !== undefined) {
+    let removed = false
+    try {
+      removed = await registry.delete(workspaceId)
+    } catch (error) {
+      // The live registry refused; the durable store still has to agree, so
+      // fall through to the file pass instead of reporting a false success.
+      try { ctx?.logger?.warn?.(`dsh-purge: registry delete failed for ${workspaceId}: ${String(error)}`) } catch { /* no logger */ }
+    }
+    if (removed) {
+      return { kind: 'workspace', workspaceId, title: record.title, sessions: sessionIds.length, dirs, via: 'registry', live: true }
+    }
+    // `delete` returns false when the live entity cache never held the id
+    // (order/table divergence). Editing the file is then the only way to make
+    // the row actually disappear — this is the "delete twice" bug.
+    via = 'file-repair'
+  }
+
+  const fresh = await loadRegistryFile()
+  const tables = fresh.tables ?? {}
   delete tables.workspaces[workspaceId]
-  data.tables = tables
-  data.global ??= {}
-  data.global.workspaceIds = dropId(data.global.workspaceIds, workspaceId)
-  data.global.archivedSessionIds = (data.global.archivedSessionIds ?? []).filter((id) => !sessionIds.includes(id))
-  data.global.pinnedSessionIds = (data.global.pinnedSessionIds ?? []).filter((id) => !sessionIds.includes(id))
-  if (data.global.defaultWorkspaceId === workspaceId) delete data.global.defaultWorkspaceId
-  await saveRegistryFile(data)
-  return { kind: 'workspace', workspaceId, title: record.title, sessions: sessionIds.length, dirs, via: 'file', live: false }
+  fresh.tables = tables
+  fresh.global ??= {}
+  fresh.global.workspaceIds = dropId(fresh.global.workspaceIds, workspaceId)
+  fresh.global.archivedSessionIds = (fresh.global.archivedSessionIds ?? []).filter((id) => !sessionIds.includes(id))
+  fresh.global.pinnedSessionIds = (fresh.global.pinnedSessionIds ?? []).filter((id) => !sessionIds.includes(id))
+  if (fresh.global.defaultWorkspaceId === workspaceId) delete fresh.global.defaultWorkspaceId
+  await saveRegistryFile(fresh)
+  return { kind: 'workspace', workspaceId, title: record.title, sessions: sessionIds.length, dirs, via, live: false }
 }
 
 function usage() {
@@ -223,7 +247,6 @@ async function handlePurgeRequest(kind, req, res, ctx) {
       })
     }
 
-    const data = await loadRegistryFile()
     let workspaceId = id
     if (body.by === 'session') {
       const owner = await workspaceOfSession(id)
@@ -233,11 +256,24 @@ async function handlePurgeRequest(kind, req, res, ctx) {
       workspaceId = owner.id
     }
 
-    const result = await purgeWorkspace(workspaceId, ctx)
+    // Two-phase delete: the client first asks for the files to go, then drops
+    // the registration through its own Workspace service so the sidebar row
+    // leaves the projection immediately instead of waiting for a follow frame.
+    const filesOnly = body.filesOnly === true
+    const result = await purgeWorkspace(workspaceId, ctx, { filesOnly })
     if (result.missing) return sendJson(res, 200, { ok: false, text: '这个工作区已经不存在了' })
     const title = result.title ?? workspaceId
+    if (filesOnly) {
+      return sendJson(res, 200, {
+        ok: true,
+        workspaceId,
+        text: `已删除工作区「${title}」，连带 ${result.sessions} 个会话、${result.dirs} 个日志目录`,
+        detail: result,
+      })
+    }
     return sendJson(res, 200, {
       ok: true,
+      workspaceId,
       text: `已删除工作区「${title}」，连带 ${result.sessions} 个会话、${result.dirs} 个日志目录`,
       detail: result,
     })
