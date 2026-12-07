@@ -12,6 +12,7 @@
 - **删除链路换成 HTTP 桥**：宿主新增 `POST /dsh-purge/session`、`POST /dsh-purge/workspace`、`POST /dsh-purge/workspace-probe`、`POST /dsh-purge/ungrouped`（`{ id, by:'session' }` 可直接按会话找所属工作区），客户端按 `document.baseURI` 相对路径请求，桌面 `dsh-app://app/` 与手机带部署前缀的地址都能命中。
 - **真删更彻底**：会话删除同时清掉 `storages/session_projcache/sessions/<id>.json` 投影缓存；运行中的会话先按普通归档尝试，被 `WorkspaceActiveSessionError` 拒绝时才带 `stopActivity` 重试（用户已确认删除，不再默默保留）。
 - **错误信息可读**：桥接未就绪会明确提示「宿主桥接未就绪，请重启 DSH 后重试」，而不是静默无反应。
+- **一次点掉，不用删两遍**：原来删工作区要点两次——第一次会话文件删了、注册记录也调了 `WorkspaceRegistry.delete()`，但侧栏那一行要等宿主推 `remove` 帧才消失，常常慢半拍甚至丢帧，用户看到的还是「组还在」。现在改成两拍：宿主先把文件清掉并把工作区 id 回给客户端，客户端紧接着用自己的 Workspace 服务删注册记录，侧栏在结果弹窗变形的同时就把行撤掉，一次确认就干净。同时补了兜底：`WorkspaceRegistry.delete()` 返回 `false`（内存实体缓存里没有这个 id）或直接抛错时，改用持久化文件把记录、排序、归档/置顶残留一起清掉，不再出现「报成功但其实没删」。用于标记该支路的 `filesOnly` 参数只在客户端拿得到 Workspace 服务时启用，拿不到就退回原来的一次性整删，行为不会更差。
 
 ## 1.0.2
 
