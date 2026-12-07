@@ -1,6 +1,6 @@
 {
   "name": "@manbaout-08/dsh-purge",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Permanently delete DeepSeek Harness sessions and workspaces - real disk deletion instead of unregistering, with a session-menu entry and /purge command.",
   "type": "module",
   "main": "index.js",
@@ -10,11 +10,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Manbaout-08/dsh-purge.git"
+    "url": "git+https://github.com/Jackson-118/dsh-purge.git"
   },
-  "homepage": "https://github.com/Manbaout-08/dsh-purge#readme",
+  "homepage": "https://github.com/Jackson-118/dsh-purge#readme",
   "bugs": {
-    "url": "https://github.com/Manbaout-08/dsh-purge/issues"
+    "url": "https://github.com/Jackson-118/dsh-purge/issues"
   },
   "keywords": [
     "dsh",
@@ -46,12 +46,20 @@
   "engines": {
     "node": ">=20.18"
   },
+  "scripts": {
+    "verify": "node scripts/verify-bundle.mjs",
+    "prepublishOnly": "node scripts/verify-bundle.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "platform": "web"
+      "platform": "web",
+      "immediately": true
     },
     "compatibility": {
       "dsh": ">=0.2.0-rc.2 <0.3.0",

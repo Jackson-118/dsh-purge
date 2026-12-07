@@ -9,7 +9,10 @@
  *      and shows the Host's own error text on failure.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-purge',
+  // Must be the full package name. The host loader keys factories by the
+  // manifest package name and looks them up with that exact id, so a bare
+  // "dsh-purge" here never matches and the whole client half is dropped.
+  id: '@manbaout-08/dsh-purge',
   factory: (require) => {
     var react = require('react')
     var h = react.createElement
